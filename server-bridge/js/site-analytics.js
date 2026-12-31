@@ -13,7 +13,17 @@
  *   scan_copy_click   — the free scan's Install-Module "Copy" button was clicked, with the page and
  *                       which button (data-cta-location: hero, closing, ...). It's a <button>, not a
  *                       link, so the link tracking below never saw it, and it is the free-scan start.
+ *   sample_report_click — the sample report PDF was opened
+ *   email_click       — a mailto: link was clicked (which page only, never what was written)
+ *   contact_submit    — sent by leecrowesoftware.com's contact.js once the form is accepted, with
+ *                       the chosen topic only: never the name, email address or message
  * Plus `is_bot` on everything, so crawlers can be filtered out.
+ *
+ * Campaign codes also travel two ways, with or without PostHog, and nothing is stored to do it:
+ *   - onto links to other pages of the same site, because nothing is remembered between pages, so
+ *     without this the code is lost as soon as the visitor opens a second page
+ *   - onto Stripe Payment Links as client_reference_id ("no_code" when there isn't one), which Stripe
+ *     keeps on the checkout session. That is how a sale is tied to the post that produced it.
  *
  * The project token is a placeholder here and is filled in at deploy time by the Static Web Apps
  * workflow from the POSTHOG_PROJECT_API_KEY repo secret. phc_ tokens are public by design (every
@@ -23,7 +33,6 @@
  */
 (function () {
   var TOKEN = "__POSTHOG_PROJECT_API_KEY__";
-  if (!TOKEN || TOKEN.indexOf("__POSTHOG_") === 0) return;
 
   var me = document.currentScript;
   var SITE = (me && me.getAttribute("data-site")) || location.hostname;
@@ -41,8 +50,34 @@
     }
   }
 
+  function tagLinks(ct) {
+    document.querySelectorAll("a[href]").forEach(function (a) {
+      try {
+        var u = new URL(a.href);
+        if (u.hostname === "buy.stripe.com") {
+          u.searchParams.set("client_reference_id", ct || "no_code");
+          a.href = u.href;
+        } else if (
+          ct &&
+          u.origin === location.origin &&
+          /(\/|\.html)$/.test(u.pathname) &&
+          (a.getAttribute("href") || "").charAt(0) !== "#" &&
+          !u.searchParams.has("ct") &&
+          !u.searchParams.has("utm_campaign")
+        ) {
+          u.searchParams.set("ct", ct);
+          a.href = u.href;
+        }
+      } catch (e) {
+        /* never break a link */
+      }
+    });
+  }
+
   function linkEvent(a) {
     var href = a.href || "";
+    if (href.indexOf("mailto:") === 0) return ["email_click", {}];
+    if (/sample-report\.pdf/.test(href)) return ["sample_report_click", {}];
     if (href.indexOf("marketplace.microsoft.com") !== -1) {
       var props = { tier: "hosted-marketplace" };
       // The Marketplace badge says which placement it is; the plain button does not.
@@ -116,6 +151,12 @@
       true
     );
   }
+
+  // Deferred script: the page is already parsed and its inline scripts have run.
+  tagLinks(campaign());
+
+  // No token (local copies, or the secret is missing): links still carry codes, nothing is sent.
+  if (!TOKEN || TOKEN.indexOf("__POSTHOG_") === 0) return;
 
   // posthog.js is loaded with defer just before this script, so it is normally already there.
   if (window.posthog) boot();

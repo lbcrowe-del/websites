@@ -79,6 +79,12 @@
       })
       .then(function (data) {
         if (data && data.ok) {
+          // Count it, with the topic only: never the name, email address or message.
+          try {
+            if (window.posthog && window.posthog.capture) {
+              window.posthog.capture("contact_submit", { topic: topic ? topic.value : "unknown", page: location.pathname }, { send_instantly: true });
+            }
+          } catch (e) { /* never block the form */ }
           form.reset();
           show("ok", "Thanks, your message is on its way. I'll reply by email.");
         } else {
